@@ -3,10 +3,13 @@
 export const KEY = 'migraine-v1';
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
-export const SYMPTOMS = ['Aura', 'Nausea', 'Vomiting', 'Light sensitivity', 'Sound sensitivity', 'Smell sensitivity', 'Dizziness', 'Neck pain', 'Fatigue', 'Brain fog', 'Blurred vision'];
-export const TRIGGERS = ['Poor sleep', 'Skipped meal', 'Dehydration', 'Stress', 'Weather change', 'Bright light', 'Screens', 'Alcohol', 'Caffeine', 'Strong smells', 'Hormonal', 'Exercise', 'Travel'];
-export const LOCATIONS = ['Left', 'Right', 'Both sides', 'Forehead', 'Behind eyes', 'Temples', 'Back of head', 'Neck'];
-export const COLORS = ['#7c9cff', '#ff8fa3', '#5fd3a6', '#ffc857', '#c39bff', '#62c7e8'];
+export const SYMPTOMS = ['Nausea', 'Vomiting', 'Aura', 'Light sensitivity', 'Sound sensitivity', 'GI discomfort', 'Dizziness', 'Neck pain', 'Fatigue', 'Brain fog', 'Blurred vision'];
+export const TRIGGERS = ['Sleep', 'Nap', 'Dehydration', 'Weather', 'Blood sugar', 'Screens', 'Alcohol', 'Travel', 'Exercise/Play', 'Sun', 'Stress', 'Skipped meal', 'Caffeine', 'Vaping'];
+export const LOCATIONS = ['Left side', 'Right side', 'Both sides', 'Forehead', 'Behind left eye', 'Behind right eye', 'Temples', 'Back of head', 'Neck'];
+export const COLORS = ['#7a9bb8', '#9bb87a', '#d8736f', '#a98fd8', '#d8b46f', '#6fd8d0'];
+export const SEV_COLORS = ['#5b8a72', '#6e9168', '#84985c', '#9c9b50', '#b29a47', '#c08f41', '#c97d3d', '#ce663c', '#cd4b3f', '#c52f45'];
+export const LINE_PALETTE = ['#6f9fd8', '#d8736f', '#a98fd8', '#7fc0a0', '#d8b46f', '#6fd8d0', '#d86fb8', '#9d9a93'];
+export const ER_COLOR = '#c52f45';
 export const RELIEF = [
   { v: null, label: 'Not yet' },
   { v: 'none', label: 'None' },
@@ -14,51 +17,84 @@ export const RELIEF = [
   { v: 'full', label: 'Full' },
 ];
 
+export const sevColor = (s) => SEV_COLORS[Math.min(10, Math.max(1, Math.round(s))) - 1];
+export const sevLabel = (s) => (s >= 7 ? 'Severe' : s >= 4 ? 'Moderate' : 'Mild');
+export const isPain = (e) => e.severity != null;
+
 export const emptyData = () => ({
-  version: 1,
+  version: 2,
   profiles: [],
   activeProfileId: null,
   entries: [],
+  meds: [],
   settings: { lastBackupAt: null, installDismissed: false, lastWidgetSyncAt: null },
 });
+
+export const uniqCI = (arr) => {
+  const seen = new Set(); const out = [];
+  arr.forEach((s) => { const k = String(s || '').trim().toLowerCase(); if (k && !seen.has(k)) { seen.add(k); out.push(String(s).trim()); } });
+  return out;
+};
+
+// v1 entries had start/end and per-med dose/time; v2 is one timestamp.
+export function migrateEntry(e) {
+  const time = e.time || e.start || new Date().toISOString();
+  return {
+    id: e.id || uid(),
+    profileId: e.profileId,
+    time,
+    severity: e.severity == null || e.severity === '' ? null : Number(e.severity),
+    locations: e.locations || [],
+    symptoms: e.symptoms || [],
+    triggers: e.triggers || [],
+    meds: (e.meds || [])
+      .map((m) => (typeof m === 'string' ? { name: m, relief: null } : { name: m.name, relief: m.relief ?? null }))
+      .filter((m) => m.name && m.name.trim()),
+    er: !!e.er,
+    reliefSkipped: !!e.reliefSkipped,
+    notes: e.notes || '',
+    createdAt: e.createdAt || time,
+    updatedAt: e.updatedAt || e.createdAt || time,
+  };
+}
+
+export function migrateData(d) {
+  const base = emptyData();
+  const out = { ...base, ...d, settings: { ...base.settings, ...(d.settings || {}) } };
+  out.entries = (d.entries || []).map(migrateEntry);
+  if (!Array.isArray(d.meds)) {
+    const names = uniqCI([...(d.profiles || []).flatMap((p) => p.savedMeds || []), ...out.entries.flatMap((e) => e.meds.map((m) => m.name))]);
+    out.meds = names.map((name) => ({ name, type: 'acute' }));
+  }
+  out.version = 2;
+  return out;
+}
 
 export function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const d = JSON.parse(raw);
-      const base = emptyData();
-      return { ...base, ...d, settings: { ...base.settings, ...(d.settings || {}) } };
-    }
+    if (raw) return migrateData(JSON.parse(raw));
   } catch (e) { /* fall through */ }
   return emptyData();
 }
-
 export function save(d) {
   try { localStorage.setItem(KEY, JSON.stringify(d)); return true; } catch (e) { return false; }
 }
 
 export const newProfile = (name, i) => ({
   id: uid(), name: name.trim(), color: COLORS[i % COLORS.length],
-  customSymptoms: [], customTriggers: [], savedMeds: [], createdAt: new Date().toISOString(),
+  customSymptoms: [], customTriggers: [], createdAt: new Date().toISOString(),
 });
 
-export function newEntry(profileId, ongoing) {
-  const now = new Date();
-  const start = ongoing ? now : new Date(now.getTime() - 3 * 3600e3);
+export function newEntry(profileId, fields = {}) {
+  const now = new Date().toISOString();
   return {
-    id: uid(), profileId,
-    start: start.toISOString(), end: ongoing ? null : now.toISOString(),
-    severity: 5, locations: [], symptoms: [], triggers: [], meds: [], notes: '',
-    createdAt: now.toISOString(), updatedAt: now.toISOString(),
+    id: uid(), profileId, time: now, severity: null, locations: [], symptoms: [], triggers: [], meds: [],
+    er: false, reliefSkipped: false, notes: '', createdAt: now, updatedAt: now, ...fields,
   };
 }
 
-export const uniqCI = (arr) => {
-  const seen = new Set(); const out = [];
-  arr.forEach((s) => { const k = s.trim().toLowerCase(); if (k && !seen.has(k)) { seen.add(k); out.push(s.trim()); } });
-  return out;
-};
+export const medType = (meds, name) => (meds.find((m) => m.name.toLowerCase() === String(name).toLowerCase())?.type) || 'acute';
 
 // ---------- dates ----------
 const pad = (n) => String(n).padStart(2, '0');
@@ -72,36 +108,23 @@ export const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(
 export const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 export const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 export const DAY = 86400e3;
+export const ts = (e) => +new Date(e.time);
 
 export const fmtDate = (iso, opts = { weekday: 'short', month: 'short', day: 'numeric' }) => new Date(iso).toLocaleDateString('en-US', opts);
 export const fmtTime = (iso) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 export const fmtLong = (d) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+export const monthLabel = (k, opts = { month: 'short' }) => { const [y, m] = k.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('en-US', opts); };
 
-export function fmtDur(ms) {
-  if (ms == null || ms < 0) return '—';
-  const mins = Math.round(ms / 60000);
-  const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
-  if (d) return `${d}d ${h}h`;
-  if (h) return `${h}h ${m}m`;
-  return `${m}m`;
-}
-export const durOf = (e) => (e.end ? new Date(e.end) - new Date(e.start) : null);
-
-// Every calendar day an entry touches (ongoing = through today), capped at 14 days.
-export function spanDays(e) {
-  const s = startOfDay(new Date(e.start));
-  const end = startOfDay(e.end ? new Date(e.end) : new Date());
+export function monthKeys(from, to) {
   const out = [];
-  for (let d = new Date(s), i = 0; d <= end && i < 14; d.setDate(d.getDate() + 1), i++) out.push(dayKey(d));
+  const a = new Date(from), b = new Date(to);
+  for (let d = new Date(a.getFullYear(), a.getMonth(), 1); d <= b; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) out.push(monthKey(d));
   return out;
 }
 
-export const sevLabel = (s) => (s >= 7 ? 'Severe' : s >= 4 ? 'Moderate' : 'Mild');
-export const sevColor = (s) => (s >= 7 ? '#e5484d' : s >= 4 ? '#f08a4b' : '#e9c46a');
-
 export function dayMap(entries) {
   const m = {};
-  entries.forEach((e) => spanDays(e).forEach((k) => { (m[k] ||= []).push(e); }));
+  entries.filter(isPain).forEach((e) => { const k = dayKey(new Date(e.time)); (m[k] ||= []).push(e); });
   return m;
 }
 
@@ -109,83 +132,99 @@ export function dayMap(entries) {
 export const RANGES = [
   { k: '30', label: '30 days', days: 30 },
   { k: '90', label: '90 days', days: 90 },
-  { k: '180', label: '6 months', days: 182 },
+  { k: '180', label: '6 mo', days: 182 },
   { k: '365', label: '1 year', days: 365 },
   { k: 'all', label: 'All', days: null },
 ];
 
 export function rangeBounds(k, entries) {
   const to = Date.now();
-  const r = RANGES.find((x) => x.k === k) || RANGES[1];
-  if (r.days) return { from: startOfDay(new Date(to - (r.days - 1) * DAY)).getTime(), to };
-  const earliest = entries.reduce((min, e) => Math.min(min, +new Date(e.start)), to);
+  const r = RANGES.find((x) => x.k === k) || RANGES[3];
+  if (r.days) { const t = new Date(); return { from: new Date(t.getFullYear(), t.getMonth(), t.getDate() - (r.days - 1)).getTime(), to }; }
+  const earliest = entries.reduce((min, e) => Math.min(min, ts(e)), to);
   return { from: startOfDay(new Date(earliest)).getTime(), to };
 }
+export const monthsIn = (from, to) => Math.max(1, (to - from) / (30.44 * DAY));
 
-function countBy(list, field, n) {
-  const c = {};
-  list.forEach((e) => (e[field] || []).forEach((v) => { c[v] = (c[v] || 0) + 1; }));
-  return Object.entries(c).map(([label, count]) => ({ label, count, pct: n ? count / n : 0 })).sort((a, b) => b.count - a.count);
+// Cross-filter: apply every active filter except the chart's own dimension.
+export function crossFilter(list, f, except) {
+  return list.filter((e) =>
+    (except === 'month' || !f.month || monthKey(new Date(e.time)) === f.month) &&
+    (except === 'trigger' || !f.trigger || e.triggers.includes(f.trigger)) &&
+    (except === 'med' || !f.med || (f.med === 'ER' ? e.er : e.meds.some((m) => m.name === f.med))) &&
+    (except === 'location' || !f.location || e.locations.includes(f.location)) &&
+    (except === 'symptom' || !f.symptom || e.symptoms.includes(f.symptom)));
 }
 
-export function computeStats(entries, from, to) {
-  const list = entries.filter((e) => { const s = +new Date(e.start); return s >= from && s <= to; });
-  const n = list.length;
-  const days = new Set();
-  const fromKey = dayKey(new Date(from)), toKey = dayKey(new Date(to));
-  const monthly = {};
-  list.forEach((e) => {
-    const mk = monthKey(new Date(e.start));
-    const mo = (monthly[mk] ||= { key: mk, migraines: 0, days: new Set(), sevSum: 0 });
-    mo.migraines++; mo.sevSum += e.severity;
-    spanDays(e).forEach((k) => { if (k >= fromKey && k <= toKey) { days.add(k); mo.days.add(k); } });
-  });
-  const done = list.filter((e) => e.end);
-  const avgDur = done.length ? done.reduce((s, e) => s + durOf(e), 0) / done.length : null;
-  const avgSev = n ? list.reduce((s, e) => s + e.severity, 0) / n : null;
-  const months = Math.max(1, (to - from) / (30.44 * DAY));
+export function countBy(list, field) {
+  const c = {};
+  list.forEach((e) => (e[field] || []).forEach((v) => { c[v] = (c[v] || 0) + 1; }));
+  return Object.entries(c).map(([label, count]) => ({ label, count, pct: list.length ? count / list.length : 0 })).sort((a, b) => b.count - a.count);
+}
 
-  const meds = {};
-  list.forEach((e) => (e.meds || []).forEach((m) => {
-    const k = m.name.trim().toLowerCase(); if (!k) return;
-    const o = (meds[k] ||= { name: m.name.trim(), uses: 0, rated: 0, none: 0, some: 0, full: 0 });
-    o.uses++;
-    if (m.relief) { o.rated++; o[m.relief]++; }
+export function medStats(list, meds) {
+  const o = {};
+  list.forEach((e) => e.meds.forEach((m) => {
+    const k = m.name.trim().toLowerCase();
+    const r = (o[k] ||= { name: m.name.trim(), type: medType(meds, m.name), uses: 0, rated: 0, none: 0, some: 0, full: 0 });
+    r.uses++;
+    if (m.relief) { r.rated++; r[m.relief]++; }
   }));
+  return Object.values(o).sort((a, b) => b.uses - a.uses);
+}
 
+export function computeStats(list, meds, months) {
+  const pain = list.filter(isPain);
+  const n = pain.length;
+  const days = new Set(pain.map((e) => dayKey(new Date(e.time))));
+  const acuteDays = new Set(list.filter((e) => e.meds.some((m) => medType(meds, m.name) === 'acute')).map((e) => dayKey(new Date(e.time))));
   const dow = [0, 0, 0, 0, 0, 0, 0];
-  const tod = { Night: 0, Morning: 0, Afternoon: 0, Evening: 0 };
-  list.forEach((e) => {
-    const d = new Date(e.start); dow[d.getDay()]++;
-    const h = d.getHours();
-    tod[h < 6 ? 'Night' : h < 12 ? 'Morning' : h < 18 ? 'Afternoon' : 'Evening']++;
+  const tod = { 'Night (12–6a)': 0, 'Morning (6a–12p)': 0, 'Afternoon (12–6p)': 0, 'Evening (6p–12a)': 0 };
+  const todKeys = Object.keys(tod);
+  pain.forEach((e) => { const d = new Date(e.time); dow[d.getDay()]++; tod[todKeys[Math.floor(d.getHours() / 6)]]++; });
+  const monthly = {};
+  pain.forEach((e) => {
+    const k = monthKey(new Date(e.time));
+    const m = (monthly[k] ||= { key: k, n: 0, days: new Set(), sevSum: 0 });
+    m.n++; m.sevSum += e.severity; m.days.add(dayKey(new Date(e.time)));
   });
-
   return {
-    list, n, migraineDays: days.size, perMonth: days.size / months, avgSev, avgDur,
-    severe: list.filter((e) => e.severity >= 7).length,
-    triggers: countBy(list, 'triggers', n),
-    symptoms: countBy(list, 'symptoms', n),
-    locations: countBy(list, 'locations', n),
-    meds: Object.values(meds).sort((a, b) => b.uses - a.uses),
+    list, pain, n,
+    headacheDays: days.size,
+    perMonth: n / months,
+    daysPerMonth: days.size / months,
+    avgSev: n ? pain.reduce((s, e) => s + e.severity, 0) / n : null,
+    maxSev: n ? Math.max(...pain.map((e) => e.severity)) : null,
+    mild: pain.filter((e) => e.severity <= 3).length,
+    moderate: pain.filter((e) => e.severity >= 4 && e.severity <= 6).length,
+    severe: pain.filter((e) => e.severity >= 7).length,
+    er: list.filter((e) => e.er).length,
+    acuteDays: acuteDays.size,
+    acutePerMonth: acuteDays.size / months,
+    triggers: countBy(pain, 'triggers'),
+    symptoms: countBy(pain, 'symptoms'),
+    locations: countBy(pain, 'locations'),
+    meds: medStats(list, meds),
     dow, tod,
-    monthly: Object.values(monthly).sort((a, b) => a.key.localeCompare(b.key))
-      .map((m) => ({ key: m.key, migraines: m.migraines, days: m.days.size, avgSev: m.sevSum / m.migraines })),
+    monthly: Object.values(monthly).sort((a, b) => a.key.localeCompare(b.key)).map((m) => ({ key: m.key, n: m.n, days: m.days.size, avgSev: m.sevSum / m.n })),
   };
 }
 
+export function lastPain(entries) {
+  const p = entries.filter(isPain);
+  return p.length ? p.reduce((a, b) => (ts(a) > ts(b) ? a : b)) : null;
+}
 export function daysSince(entries) {
-  if (!entries.length) return null;
-  if (entries.some((e) => !e.end)) return 0;
-  const lastEnd = entries.reduce((max, e) => Math.max(max, +new Date(e.end)), 0);
-  return Math.round((startOfDay(new Date()) - startOfDay(new Date(lastEnd))) / DAY);
+  const l = lastPain(entries);
+  if (!l) return null;
+  return Math.round((startOfDay(new Date()) - startOfDay(new Date(l.time))) / DAY);
 }
 
 // ---------- backup ----------
 export function buildBackup(data, profileId) {
   const profiles = profileId ? data.profiles.filter((p) => p.id === profileId) : data.profiles;
   const ids = new Set(profiles.map((p) => p.id));
-  return { app: 'migraine', version: 1, exportedAt: new Date().toISOString(), profiles, entries: data.entries.filter((e) => ids.has(e.profileId)) };
+  return { app: 'migraine', version: 2, exportedAt: new Date().toISOString(), profiles, meds: data.meds, entries: data.entries.filter((e) => ids.has(e.profileId)) };
 }
 
 export function mergeImport(d, payload) {
@@ -197,29 +236,31 @@ export function mergeImport(d, payload) {
   payload.profiles.forEach((p) => {
     if (!p || !p.id || !p.name) return;
     const i = profiles.findIndex((x) => x.id === p.id);
-    if (i < 0) { profiles.push({ customSymptoms: [], customTriggers: [], savedMeds: [], ...p }); profilesAdded++; }
+    if (i < 0) { profiles.push({ customSymptoms: [], customTriggers: [], ...p }); profilesAdded++; }
     else {
       const x = profiles[i];
       profiles[i] = {
         ...x,
         customSymptoms: uniqCI([...(x.customSymptoms || []), ...(p.customSymptoms || [])]),
         customTriggers: uniqCI([...(x.customTriggers || []), ...(p.customTriggers || [])]),
-        savedMeds: uniqCI([...(x.savedMeds || []), ...(p.savedMeds || [])]),
       };
     }
   });
+  const meds = [...(d.meds || [])];
+  (payload.meds || []).forEach((m) => { if (m && m.name && !meds.some((x) => x.name.toLowerCase() === m.name.toLowerCase())) meds.push({ name: m.name, type: m.type === 'preventive' ? 'preventive' : 'acute' }); });
   const known = new Set(profiles.map((p) => p.id));
   const entries = [...d.entries];
   let added = 0, updated = 0;
-  payload.entries.forEach((e) => {
-    if (!e || !e.id || !e.start || !known.has(e.profileId)) return;
-    const clean = { locations: [], symptoms: [], triggers: [], meds: [], notes: '', ...e };
+  payload.entries.forEach((raw) => {
+    if (!raw || !raw.id || !(raw.time || raw.start) || !known.has(raw.profileId)) return;
+    const e = migrateEntry(raw);
+    e.meds.forEach((m) => { if (!meds.some((x) => x.name.toLowerCase() === m.name.toLowerCase())) meds.push({ name: m.name, type: 'acute' }); });
     const i = entries.findIndex((x) => x.id === e.id);
-    if (i < 0) { entries.push(clean); added++; }
-    else if (new Date(e.updatedAt || 0) > new Date(entries[i].updatedAt || 0)) { entries[i] = clean; updated++; }
+    if (i < 0) { entries.push(e); added++; }
+    else if (new Date(e.updatedAt || 0) > new Date(entries[i].updatedAt || 0)) { entries[i] = e; updated++; }
   });
   return {
-    data: { ...d, profiles, entries, activeProfileId: d.activeProfileId || profiles[0]?.id || null },
+    data: { ...d, profiles, meds, entries, activeProfileId: d.activeProfileId || profiles[0]?.id || null },
     added, updated, profilesAdded,
   };
 }
@@ -243,7 +284,7 @@ export async function shareOrDownload(blob, filename) {
 }
 
 // ---------- Scriptable widget hand-off ----------
-// Builds a tiny summary (no notes, meds or triggers) and hands it to Scriptable by URL.
+// Tiny summary only (no notes, meds or triggers), handed to Scriptable by URL.
 export const WIDGET_SCRIPT = 'Migraine Widget';
 export function widgetPayload(data) {
   const today = startOfDay(new Date());
@@ -256,12 +297,16 @@ export function widgetPayload(data) {
       let heat = '';
       for (let i = 34; i >= 0; i--) {
         const k = dayKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() - i));
-        heat += dm[k] ? String(Math.min(9, Math.max(...dm[k].map((e) => e.severity)))) : '0';
+        if (!dm[k]) { heat += '0'; continue; }
+        const mx = Math.max(...dm[k].map((e) => e.severity));
+        heat += mx >= 10 ? 'a' : String(Math.max(1, mx));
       }
-      const ms = computeStats(es, monthStart, Date.now());
-      const ended = es.filter((e) => e.end);
-      const lastEnd = ended.length ? new Date(Math.max(...ended.map((e) => +new Date(e.end)))).toISOString() : null;
-      return { name: p.name, color: p.color, lastEnd, ongoing: es.some((e) => !e.end), monthDays: ms.migraineDays, monthCount: ms.n, heat };
+      const month = es.filter((e) => isPain(e) && ts(e) >= monthStart);
+      const l = lastPain(es);
+      return {
+        name: p.name, color: p.color, lastEnd: l ? new Date(l.time).toISOString() : null, ongoing: false,
+        monthDays: new Set(month.map((e) => dayKey(new Date(e.time)))).size, monthCount: month.length, heat,
+      };
     }),
   };
 }

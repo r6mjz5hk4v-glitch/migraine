@@ -17,7 +17,10 @@ const C = {
   bg: '#0e1014', card: '#171a21', text: '#e6e8ed', muted: '#8b92a1', accent: '#8aa4ff',
   orange: '#f5a524', empty: '#232832', unknown: '#3a4150', live: '#ff8a8a',
 };
-const sevColor = (n) => (n >= 7 ? '#e5484d' : n >= 4 ? '#f08a4b' : '#e9c46a');
+// Same 10-step pain colors as the app. Strip digits are 1-9, 'a' = 10.
+const SEV = ['#5b8a72', '#6e9168', '#84985c', '#9c9b50', '#b29a47', '#c08f41', '#c97d3d', '#ce663c', '#cd4b3f', '#c52f45'];
+const sevNum = (ch) => (ch === 'a' ? 10 : Number(ch));
+const sevColor = (n) => SEV[Math.min(10, Math.max(1, n)) - 1];
 const DAY = 86400000;
 
 const fm = FileManager.local();
@@ -66,7 +69,7 @@ function strip(heat, cell, gap) {
     if (ch === '?') {
       dc.setStrokeColor(new Color(C.unknown)); dc.setLineWidth(1); dc.strokePath();
     } else {
-      dc.setFillColor(new Color(ch === '0' ? C.empty : sevColor(Number(ch)))); dc.fillPath();
+      dc.setFillColor(new Color(ch === '0' ? C.empty : sevColor(sevNum(ch)))); dc.fillPath();
     }
   }
   return dc.getImage();
@@ -115,7 +118,7 @@ function smallWidget(w, data, st) {
   txt(head, p.name, 13, C.text, true);
   w.addSpacer(2);
   bigNumber(w, v, 34);
-  if (!v.ongoing && v.since != null) txt(w, 'since last migraine', 10, C.muted);
+  if (!v.ongoing && v.since != null) txt(w, 'since last headache', 10, C.muted);
   w.addSpacer();
   const row = w.addStack(); row.bottomAlignContent();
   row.addImage(strip(v.heat, 9, 2.5));
@@ -191,8 +194,8 @@ function fullHtml(data) {
     </div>`;
   const people = data.profiles.map((p) => {
     const v = personView(p, data.at);
-    const big = v.ongoing ? `<div class="big live">In progress</div>` : v.since == null ? `<div class="big">—</div>` : `<div class="big">${v.since}<span> day${v.since === 1 ? '' : 's'}</span></div><div class="muted">since last migraine</div>`;
-    const cells = [...v.heat].map((ch) => `<i class="${ch === '?' ? 'unk' : ''}" style="${ch === '?' ? '' : `background:${ch === '0' ? C.empty : sevColor(Number(ch))}`}"></i>`).join('');
+    const big = v.since == null ? `<div class="big">—</div>` : `<div class="big">${v.since}<span> day${v.since === 1 ? '' : 's'}</span></div><div class="muted">since last headache</div>`;
+    const cells = [...v.heat].map((ch) => `<i class="${ch === '?' ? 'unk' : ''}" style="${ch === '?' ? '' : `background:${ch === '0' ? C.empty : sevColor(sevNum(ch))}`}"></i>`).join('');
     return `<div class="card">
       <div class="who"><b style="color:${esc(p.color)}">●</b> ${esc(p.name)}</div>
       ${big}
@@ -201,7 +204,7 @@ function fullHtml(data) {
       <div class="grid">${cells}</div>
     </div>`;
   }).join('');
-  const legend = `<div class="legend"><span><i style="background:${C.empty}"></i>None</span><span><i style="background:${sevColor(2)}"></i>Mild</span><span><i style="background:${sevColor(5)}"></i>Moderate</span><span><i style="background:${sevColor(8)}"></i>Severe</span><span><i class="unk"></i>Since last sync</span></div>`;
+  const legend = `<div class="legend"><span><i style="background:${C.empty}"></i>None</span><span><i style="background:${sevColor(2)}"></i>Mild</span><span><i style="background:${sevColor(5)}"></i>Moderate</span><span><i style="background:${sevColor(9)}"></i>Severe</span><span><i class="unk"></i>Since last sync</span></div>`;
   return page(`<h1>⚡ Migraine</h1>${schedule}${people}${legend}`);
 }
 

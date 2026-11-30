@@ -5,12 +5,12 @@ A migraine tracker that runs as a Home Screen web app. **Logged data never touch
 **App:** https://r6mjz5hk4v-glitch.github.io/migraine/
 
 ## Features
-- Multiple people per phone; export/import backups to move between phones (merges, no duplicates)
-- Log start/end, severity 1–10, location, symptoms, triggers, medications + relief, notes
-- Calendar heatmap (6-month strip + month view)
-- Patterns: triggers, symptoms, medication relief rate, day-of-week, time of day
+- One-screen quick log for anyone on the phone: 10-step pain scale, location, symptoms, meds, triggers, notes (logged at the current time; past entries via "Log a different time")
+- Med-only entries (e.g. preventive doses with no pain level) and ER visits
+- Medications marked acute or preventive; acute-med days per month; follow-up "did it help?" relief ratings
+- History with edit, calendar heatmap, and cross-filtering Insights (tap a month, trigger, med, location or symptom to re-slice everything), head map, acute meds by month
 - Doctor report PDF
-- Works offline after first load
+- Backups/import between phones (merges, no duplicates); works offline after first load
 
 ## Install on iPhone
 Open the app link in Safari → Share → **Add to Home Screen**. (Safari can clear data for sites you don't visit; Home Screen apps keep theirs.)
