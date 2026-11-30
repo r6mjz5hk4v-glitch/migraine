@@ -21,6 +21,6 @@ Open the app link in Safari → Share → **Add to Home Screen**. (Safari can cl
 3. Add a Scriptable widget → Edit Widget → Script: *Migraine Widget*, When Interacting: *Run Script*. Small size: put a person's name in Parameter.
 
 ## Repo layout
-- Root: the built app GitHub Pages serves (`index.html`, `sw.js`, manifest, icons)
+- Root: the built app GitHub Pages serves (from the `gh-pages` branch, so push updates to both `main` and `gh-pages`) (`index.html`, `sw.js`, manifest, icons)
 - `source/`: editable React source. Rebuild with `npm i react@18 react-dom@18 jspdf esbuild && node build.mjs`, then copy `dist/*` to the root.
 - `scriptable/`: the widget script
