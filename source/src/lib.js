@@ -294,9 +294,10 @@ export function widgetPayload(data) {
     profiles: data.profiles.map((p) => {
       const es = data.entries.filter((e) => e.profileId === p.id);
       const dm = dayMap(es);
-      let heat = '';
+      let heat = '', cnt = '';
       for (let i = 34; i >= 0; i--) {
         const k = dayKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() - i));
+        cnt += dm[k] ? String(Math.min(9, dm[k].length)) : '0';
         if (!dm[k]) { heat += '0'; continue; }
         const mx = Math.max(...dm[k].map((e) => e.severity));
         heat += mx >= 10 ? 'a' : String(Math.max(1, mx));
@@ -305,7 +306,7 @@ export function widgetPayload(data) {
       const l = lastPain(es);
       return {
         name: p.name, color: p.color, lastEnd: l ? new Date(l.time).toISOString() : null, ongoing: false,
-        monthDays: new Set(month.map((e) => dayKey(new Date(e.time)))).size, monthCount: month.length, heat,
+        monthDays: new Set(month.map((e) => dayKey(new Date(e.time)))).size, monthCount: month.length, heat, cnt,
       };
     }),
   };
