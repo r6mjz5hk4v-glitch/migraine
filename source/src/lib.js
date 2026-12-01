@@ -289,8 +289,10 @@ export const WIDGET_SCRIPT = 'Migraine Widget';
 export function widgetPayload(data) {
   const today = startOfDay(new Date());
   const monthStart = new Date(today.getFullYear(), today.getMonth(), 1).getTime();
+  const months = [];
+  for (let i = 5; i >= 0; i--) months.push(monthKey(new Date(today.getFullYear(), today.getMonth() - i, 1)));
   return {
-    v: 1, at: new Date().toISOString(),
+    v: 1, at: new Date().toISOString(), months,
     profiles: data.profiles.map((p) => {
       const es = data.entries.filter((e) => e.profileId === p.id);
       const dm = dayMap(es);
@@ -319,6 +321,7 @@ export function widgetPayload(data) {
         name: p.name, color: p.color, lastEnd: l ? new Date(l.time).toISOString() : null, ongoing: false,
         monthDays: new Set(month.map((e) => dayKey(new Date(e.time)))).size, monthCount: month.length, heat, cnt,
         weeks, cur90: sum(weeks.slice(13)), prev90: sum(weeks.slice(0, 13)), acute30,
+        monthly: months.map((k) => es.filter((e) => isPain(e) && monthKey(new Date(e.time)) === k).length),
       };
     }),
   };

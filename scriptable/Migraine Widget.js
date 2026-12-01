@@ -8,20 +8,17 @@
 // Widget setup: long-press the widget > Edit Widget
 //   Script: Migraine Widget
 //   When Interacting: Run Script   (opens the full-screen summary)
-//   Parameter (optional): a person's name. Default is Dad.
-// Chart: headaches per week for the last 13 weeks (solid, colored by that
-// week's worst pain) over the prior 13 weeks (dotted).
+//   Parameter (optional): whose "days since" to show. Default is Dad.
+// Shows headaches per month for the last 6 months (stacked by person, same
+// colors as the app) and days since that person's last headache.
 
 const FILE = 'migraine-widget.json';
 const STALE_DAYS = 7;
 const DEFAULT_PERSON = 'Dad';
 const C = {
   bg: '#0e1014', card: '#171a21', text: '#e6e8ed', muted: '#8b92a1', faint: '#5a6170', accent: '#8aa4ff',
-  orange: '#f5a524', good: '#5fd3a6', grid: '#242832', zero: '#4a5160',
+  orange: '#f5a524', good: '#5fd3a6', grid: '#242832', ink: '#14151c', red: '#ff6b6b',
 };
-// Same 10-step pain colors as the app.
-const SEV = ['#5b8a72', '#6e9168', '#84985c', '#9c9b50', '#b29a47', '#c08f41', '#c97d3d', '#ce663c', '#cd4b3f', '#c52f45'];
-const sevColor = (n) => (n ? SEV[Math.min(10, Math.max(1, n)) - 1] : C.zero);
 const DAY = 86400000;
 
 const fm = FileManager.local();
@@ -33,6 +30,8 @@ function loadData() {
 }
 const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const daysBetween = (a, b) => Math.round((startOfDay(b) - startOfDay(a)) / DAY);
+const monthLabel = (k, opts = { month: 'short' }) => { const [y, m] = k.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('en-US', opts); };
+const hasMonths = (data) => Array.isArray(data.months) && data.months.length === 6 && data.profiles.every((p) => Array.isArray(p.monthly));
 
 function pickPerson(data) {
   const want = String(args.widgetParameter || DEFAULT_PERSON).trim().toLowerCase();
@@ -40,14 +39,7 @@ function pickPerson(data) {
     || data.profiles.find((p) => p.name.toLowerCase() === DEFAULT_PERSON.toLowerCase())
     || data.profiles[0];
 }
-
-function personView(p) {
-  const since = p.lastEnd ? daysBetween(new Date(p.lastEnd), new Date()) : null;
-  const weeks = Array.isArray(p.weeks) && p.weeks.length === 26 ? p.weeks : null;
-  const cur = p.cur90 ?? 0, prev = p.prev90 ?? 0;
-  const change = prev ? Math.round(((cur - prev) / prev) * 100) : null;
-  return { ...p, since, weeks, cur, prev, change };
-}
+const sinceOf = (p) => (p.lastEnd ? daysBetween(new Date(p.lastEnd), new Date()) : null);
 
 function syncStatus(data) {
   const at = new Date(data.at);
@@ -56,60 +48,45 @@ function syncStatus(data) {
   const lateDays = Math.floor((Date.now() - due) / DAY);
   return { at, due, ageDays, overdue: Date.now() > due, lateDays: Math.max(0, lateDays) };
 }
-
 const fmtDay = (d) => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-const fmtShort = (d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 const fmtAgo = (days) => (days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days}d ago`);
-const changeText = (v) => (v.change == null ? (v.cur ? 'new' : 'no change') : `${v.change > 0 ? '+' : v.change < 0 ? '−' : '±'}${Math.abs(v.change)}%`);
-const changeColor = (v) => (v.change == null ? C.muted : v.change > 0 ? C.orange : v.change < 0 ? C.good : C.muted);
-// Week i (0..12 in the current window) ends this many days before the sync date.
-const weekEnd = (syncAt, i) => { const d = startOfDay(new Date(syncAt)); d.setDate(d.getDate() - (12 - i) * 7); return d; };
 
 // ---------- chart ----------
-// Line chart: last 13 weeks solid (segments colored by worst pain), prior 13 dotted underneath.
-function lineChart(v, syncAt, o) {
-  const W = o.width, H = o.height;
-  const padL = o.yLabels ? 16 : 2, padR = 6, padT = 6, padB = o.xLabels ? 14 : 4;
+// Stacked bars per month, first person at the bottom, counts inside each block (like the app).
+function barChart(data, o) {
+  const people = data.profiles.slice(0, 4);
+  const months = data.months;
+  const W = o.width, H = o.height, labelH = 13, gap = o.gap;
   const dc = new DrawContext();
   dc.size = new Size(W, H); dc.opaque = false; dc.respectScreenScale = true;
-  const cur = v.weeks.slice(13), prev = v.weeks.slice(0, 13);
-  const top = Math.max(2, ...v.weeks.map((w) => w[0]));
-  const X = (i) => padL + (i * (W - padL - padR)) / 12;
-  const Y = (n) => padT + (H - padT - padB) * (1 - n / top);
-  const seg = (a, b, color, width) => {
-    const p = new Path(); p.move(a); p.addLine(b);
-    dc.addPath(p); dc.setStrokeColor(new Color(color)); dc.setLineWidth(width); dc.strokePath();
-  };
-  // grid: 0, middle, top
-  [0, Math.round(top / 2), top].filter((n, i, a) => a.indexOf(n) === i).forEach((n) => {
-    seg(new Point(padL, Y(n)), new Point(W - padR, Y(n)), C.grid, 1);
-    if (o.yLabels) { dc.setFont(Font.systemFont(8)); dc.setTextColor(new Color(C.faint)); dc.setTextAlignedRight(); dc.drawTextInRect(String(n), new Rect(0, Y(n) - 5.5, padL - 4, 11)); }
+  const totals = months.map((_, i) => people.reduce((s, p) => s + (p.monthly[i] || 0), 0));
+  const max = Math.max(1, ...totals);
+  const plotH = H - labelH - 2;
+  const colW = (W - gap * (months.length - 1)) / months.length;
+  const segGap = 2, minSeg = o.minSeg;
+  const scale = (plotH - segGap * (people.length - 1)) / max;
+  months.forEach((k, i) => {
+    const x = i * (colW + gap);
+    let y = plotH;
+    people.forEach((p) => {
+      const n = p.monthly[i] || 0;
+      if (!n) return;
+      const h = Math.max(minSeg, n * scale);
+      y -= h;
+      const path = new Path();
+      path.addRoundedRect(new Rect(x, y, colW, h), o.radius, o.radius);
+      dc.addPath(path); dc.setFillColor(new Color(p.color)); dc.fillPath();
+      if (h >= o.font + 2) {
+        dc.setFont(Font.boldSystemFont(o.font)); dc.setTextColor(new Color(C.ink)); dc.setTextAlignedCenter();
+        dc.drawTextInRect(String(n), new Rect(x, y + h / 2 - o.font * 0.62, colW, o.font * 1.4));
+      }
+      y -= segGap;
+    });
+    dc.setFont(Font.systemFont(o.labelFont)); dc.setTextColor(new Color(C.muted)); dc.setTextAlignedCenter();
+    dc.drawTextInRect(monthLabel(k), new Rect(x - 4, plotH + 3, colW + 8, labelH));
   });
-  // prior 13 weeks: dotted (DrawContext has no dash style, so lay small dots along the path)
-  dc.setFillColor(new Color(C.muted, 0.7));
-  for (let i = 1; i < 13; i++) {
-    const ax = X(i - 1), ay = Y(prev[i - 1][0]), bx = X(i), by = Y(prev[i][0]);
-    const len = Math.hypot(bx - ax, by - ay), n = Math.max(2, Math.floor(len / o.dotGap));
-    for (let k = 0; k < n; k++) { const t = k / n; const r = o.dot; dc.fillEllipse(new Rect(ax + (bx - ax) * t - r, ay + (by - ay) * t - r, r * 2, r * 2)); }
-  }
-  // last 13 weeks: each stretch takes the color of the week it ends on
-  for (let i = 1; i < 13; i++) seg(new Point(X(i - 1), Y(cur[i - 1][0])), new Point(X(i), Y(cur[i][0])), sevColor(cur[i][1]), o.line);
-  cur.forEach((w, i) => {
-    const r = i === 12 ? o.line * 1.9 : o.line * 1.15;
-    const rect = new Rect(X(i) - r, Y(w[0]) - r, r * 2, r * 2);
-    dc.setFillColor(new Color(w[0] ? sevColor(w[1]) : C.bg)); dc.fillEllipse(rect);
-    dc.setStrokeColor(new Color(w[0] ? C.bg : C.zero)); dc.setLineWidth(1); dc.strokeEllipse(rect);
-  });
-  if (o.xLabels) {
-    dc.setFont(Font.systemFont(8.5)); dc.setTextColor(new Color(C.muted));
-    const yA = H - padB + 3;
-    dc.setTextAlignedLeft(); dc.drawTextInRect(fmtShort(weekEnd(syncAt, 0)), new Rect(X(0) - 2, yA, 60, 11));
-    dc.setTextAlignedCenter(); dc.drawTextInRect(fmtShort(weekEnd(syncAt, 6)), new Rect(X(6) - 30, yA, 60, 11));
-    dc.setTextAlignedRight(); dc.drawTextInRect('this week', new Rect(X(12) - 58, yA, 62, 11));
-  }
   return { img: dc.getImage(), w: W, h: H };
 }
-
 function addChart(stack, chart) {
   const wi = stack.addImage(chart.img);
   wi.imageSize = new Size(chart.w, chart.h);
@@ -125,98 +102,87 @@ function txt(stack, s, size, color, bold) {
   t.minimumScaleFactor = 0.6;
   return t;
 }
-function syncLine(stack, st, size) {
-  const s = st.overdue ? `Synced ${fmtAgo(st.ageDays)} · update in app` : `Synced ${fmtAgo(st.ageDays)}`;
-  txt(stack, s, size, st.overdue ? C.orange : C.faint, st.overdue);
+function syncLine(stack, st, size, twoLines) {
+  if (!st.overdue) { txt(stack, `Synced ${fmtAgo(st.ageDays)}`, size, C.faint); return; }
+  if (twoLines) { txt(stack, `Synced ${fmtAgo(st.ageDays)}`, size, C.orange, true); txt(stack, 'update in app', size, C.orange, true); return; }
+  txt(stack, `Synced ${fmtAgo(st.ageDays)} · update in app`, size, C.orange, true);
 }
-function sinceBlock(stack, v, size) {
+function sinceBig(stack, p, size) {
+  const since = sinceOf(p);
   const row = stack.addStack(); row.bottomAlignContent();
-  txt(row, v.since == null ? '—' : v.since, size, C.text, true);
+  txt(row, since == null ? '—' : since, size, C.text, true);
   row.addSpacer(3);
-  txt(row, v.since === 1 ? 'day' : 'days', size * 0.4, C.muted, true);
+  txt(row, since === 1 ? 'day' : 'days', size * 0.42, C.muted, true);
 }
-function compareLine(stack, v, size) {
+function legend(stack, data, size) {
   const row = stack.addStack(); row.centerAlignContent();
-  txt(row, `${v.cur} vs ${v.prev}`, size, C.text, true);
-  row.addSpacer(4);
-  txt(row, changeText(v), size, changeColor(v), true);
-}
-function tile(stack, value, label, color) {
-  const t = stack.addStack(); t.layoutVertically();
-  t.backgroundColor = new Color(C.card); t.cornerRadius = 10; t.setPadding(6, 8, 6, 8);
-  txt(t, value, 17, color || C.text, true);
-  txt(t, label, 8.5, C.muted);
-  return t;
-}
-function nameTag(stack, v, size) {
-  txt(stack, '●', size - 2, v.color); stack.addSpacer(3); txt(stack, v.name, size, C.text, true);
+  data.profiles.slice(0, 4).forEach((p, i) => {
+    txt(row, '●', size, p.color); row.addSpacer(3); txt(row, p.name, size, C.muted);
+    if (i < Math.min(4, data.profiles.length) - 1) row.addSpacer(8);
+  });
+  return row;
 }
 
-function emptyWidget(w, msg) {
+function messageWidget(w, title, msg, color) {
   txt(w, '⚡ Migraine', 13, C.accent, true);
   w.addSpacer(6);
-  txt(w, 'No data yet', 15, C.text, true).lineLimit = 2;
+  txt(w, title, 14, color || C.text, true).lineLimit = 2;
   w.addSpacer(4);
-  const t = txt(w, msg || 'In the Migraine app: Settings → Update widget now', 11, C.muted);
-  t.lineLimit = 3;
+  const t = txt(w, msg, 10.5, C.muted);
+  t.lineLimit = 6;
 }
 
-function smallWidget(w, v, st, at) {
-  const top = w.addStack(); top.topAlignContent();
-  const left = top.addStack(); left.layoutVertically();
-  const nm = left.addStack(); nm.centerAlignContent(); nameTag(nm, v, 11);
-  sinceBlock(left, v, 26);
-  top.addSpacer();
-  const right = top.addStack(); right.layoutVertically();
-  txt(right, '90 days', 8.5, C.muted);
-  txt(right, `${v.cur} vs ${v.prev}`, 11, C.text, true);
-  txt(right, changeText(v), 11, changeColor(v), true);
-  w.addSpacer(4);
-  addChart(w, lineChart(v, at, { width: 134, height: 56, line: 2, dot: 0.8, dotGap: 3.2, yLabels: false, xLabels: false }));
+function smallWidget(w, data, st) {
+  const p = pickPerson(data);
+  const head = w.addStack(); head.bottomAlignContent();
+  sinceBig(head, p, 24);
+  head.addSpacer();
+  const who = head.addStack(); who.layoutVertically();
+  txt(who, p.name, 9.5, p.color, true);
+  txt(who, 'since last', 9, C.muted);
+  w.addSpacer(6);
+  addChart(w, barChart(data, { width: 134, height: 78, gap: 4, radius: 3, font: 8.5, labelFont: 8, minSeg: 11 }));
   w.addSpacer();
   syncLine(w, st, 8.5);
 }
 
-function mediumWidget(w, v, st, at) {
-  const head = w.addStack(); head.centerAlignContent();
-  nameTag(head, v, 13);
-  head.addSpacer();
-  syncLine(head, st, 9.5);
-  w.addSpacer(6);
+function mediumWidget(w, data, st) {
+  const p = pickPerson(data);
   const body = w.addStack(); body.topAlignContent();
-  const left = body.addStack(); left.layoutVertically(); left.size = new Size(92, 0);
-  sinceBlock(left, v, 30);
-  txt(left, 'since last', 9, C.muted);
-  left.addSpacer(6);
-  txt(left, 'Last 90 vs prior', 8.5, C.muted);
-  compareLine(left, v, 12);
-  left.addSpacer(5);
-  txt(left, `${v.acute30 ?? 0} acute-med days`, 10, C.text, true);
-  txt(left, 'last 30 days', 8.5, C.muted);
-  body.addSpacer(8);
-  addChart(body, lineChart(v, at, { width: 214, height: 110, line: 2.6, dot: 1, dotGap: 4, yLabels: true, xLabels: true }));
+  const left = body.addStack(); left.layoutVertically(); left.size = new Size(82, 134);
+  txt(left, '⚡ Migraine', 11, C.accent, true);
+  left.addSpacer();
+  sinceBig(left, p, 34);
+  txt(left, `since ${p.name}'s`, 9.5, C.muted);
+  txt(left, 'last headache', 9.5, C.muted);
+  left.addSpacer();
+  syncLine(left, st, 8.5, true);
+  body.addSpacer(10);
+  const right = body.addStack(); right.layoutVertically();
+  addChart(right, barChart(data, { width: 222, height: 116, gap: 6, radius: 4, font: 9.5, labelFont: 9, minSeg: 13 }));
+  right.addSpacer(4);
+  legend(right, data, 9);
 }
 
-function largeWidget(w, v, st, at) {
+function largeWidget(w, data, st) {
+  const p = pickPerson(data);
   const head = w.addStack(); head.centerAlignContent();
-  txt(head, '⚡', 13, C.accent, true); head.addSpacer(4); nameTag(head, v, 15);
+  txt(head, '⚡ Migraine', 14, C.accent, true);
   head.addSpacer();
   syncLine(head, st, 10);
   w.addSpacer(10);
-  const tiles = w.addStack();
-  tile(tiles, v.since == null ? '—' : v.since, 'days since last'); tiles.addSpacer(6);
-  tile(tiles, `${v.cur} vs ${v.prev}`, 'last 90 vs prior'); tiles.addSpacer(6);
-  tile(tiles, changeText(v), 'change', changeColor(v)); tiles.addSpacer(6);
-  tile(tiles, v.acute30 ?? 0, 'acute-med days/30d');
-  w.addSpacer(10);
-  txt(w, 'Headaches per week', 10, C.muted, true);
-  w.addSpacer(4);
-  addChart(w, lineChart(v, at, { width: 314, height: 178, line: 3, dot: 1.1, dotGap: 4.5, yLabels: true, xLabels: true }));
+  const hero = w.addStack(); hero.bottomAlignContent();
+  sinceBig(hero, p, 44);
+  hero.addSpacer(8);
+  const lbl = hero.addStack(); lbl.layoutVertically();
+  txt(lbl, `since ${p.name}'s`, 11, C.muted);
+  txt(lbl, 'last headache', 11, C.muted);
+  w.addSpacer(12);
+  txt(w, 'Headaches per month', 11, C.muted, true);
+  w.addSpacer(6);
+  addChart(w, barChart(data, { width: 314, height: 188, gap: 10, radius: 6, font: 12, labelFont: 10, minSeg: 16 }));
   w.addSpacer();
-  const key = w.addStack(); key.centerAlignContent();
-  txt(key, '━ last 13 weeks', 9, C.text); key.addSpacer(8);
-  txt(key, '┈ prior 13 weeks', 9, C.muted); key.addSpacer();
-  [['Mild', 2], ['Mod.', 5], ['Severe', 9]].forEach(([l, s]) => { txt(key, '●', 9, sevColor(s)); key.addSpacer(2); txt(key, l, 9, C.muted); key.addSpacer(5); });
+  legend(w, data, 10.5);
 }
 
 async function buildWidget(data) {
@@ -224,44 +190,55 @@ async function buildWidget(data) {
   w.backgroundColor = new Color(C.bg);
   w.setPadding(12, 12, 12, 12);
   w.refreshAfterDate = new Date(Date.now() + 3600 * 1000); // hourly, so "days since" rolls over
-  if (!data || !data.profiles || !data.profiles.length) {
-    w.refreshAfterDate = new Date(Date.now() + 5 * 60 * 1000);
-    emptyWidget(w); return w;
+  try {
+    if (!data || !data.profiles || !data.profiles.length) {
+      w.refreshAfterDate = new Date(Date.now() + 5 * 60 * 1000);
+      messageWidget(w, 'No data yet', 'In the Migraine app: Settings → Update widget now');
+      return w;
+    }
+    if (!hasMonths(data)) {
+      messageWidget(w, 'Needs one more sync', 'Close and reopen the Migraine app, then Settings → Update widget now.');
+      return w;
+    }
+    const st = syncStatus(data);
+    const fam = config.widgetFamily || 'medium';
+    if (fam === 'small') smallWidget(w, data, st);
+    else if (fam === 'large') largeWidget(w, data, st);
+    else mediumWidget(w, data, st);
+    return w;
+  } catch (e) {
+    // Show the problem instead of a blank widget.
+    const err = new ListWidget();
+    err.backgroundColor = new Color(C.bg);
+    err.setPadding(12, 12, 12, 12);
+    messageWidget(err, 'Widget error', `${e && e.message ? e.message : e}${e && e.line ? ` (line ${e.line})` : ''}`, C.red);
+    return err;
   }
-  const v = personView(pickPerson(data));
-  if (!v.weeks) { emptyWidget(w, 'Update the Migraine app, then tap Settings → Update widget now'); return w; }
-  const st = syncStatus(data);
-  const fam = config.widgetFamily || 'medium';
-  if (fam === 'small') smallWidget(w, v, st, data.at);
-  else if (fam === 'large') largeWidget(w, v, st, data.at);
-  else mediumWidget(w, v, st, data.at);
-  return w;
 }
 
 // ---------- full screen ----------
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
-function svgLine(v, at) {
-  const W = 340, H = 190, padL = 22, padR = 8, padT = 8, padB = 20;
-  const cur = v.weeks.slice(13), prev = v.weeks.slice(0, 13);
-  const top = Math.max(2, ...v.weeks.map((w) => w[0]));
-  const X = (i) => padL + (i * (W - padL - padR)) / 12;
-  const Y = (n) => padT + (H - padT - padB) * (1 - n / top);
+function svgBars(data) {
+  const people = data.profiles.slice(0, 4), months = data.months;
+  const W = 340, H = 200, labelH = 16, gap = 10, segGap = 2, minSeg = 16;
+  const totals = months.map((_, i) => people.reduce((s, p) => s + (p.monthly[i] || 0), 0));
+  const max = Math.max(1, ...totals), plotH = H - labelH - 2;
+  const colW = (W - gap * (months.length - 1)) / months.length;
+  const scale = (plotH - segGap * (people.length - 1)) / max;
   let s = '';
-  [0, Math.round(top / 2), top].filter((n, i, a) => a.indexOf(n) === i).forEach((n) => {
-    s += `<line x1="${padL}" x2="${W - padR}" y1="${Y(n)}" y2="${Y(n)}" stroke="${C.grid}"/><text x="${padL - 6}" y="${Y(n) + 3.5}" font-size="10" fill="${C.faint}" text-anchor="end">${n}</text>`;
+  months.forEach((k, i) => {
+    const x = i * (colW + gap); let y = plotH;
+    people.forEach((p) => {
+      const n = p.monthly[i] || 0; if (!n) return;
+      const h = Math.max(minSeg, n * scale); y -= h;
+      s += `<rect x="${x}" y="${y}" width="${colW}" height="${h}" rx="6" fill="${esc(p.color)}"><title>${esc(p.name)}, ${monthLabel(k, { month: 'long' })}: ${n}</title></rect>`;
+      s += `<text x="${x + colW / 2}" y="${y + h / 2 + 4.5}" font-size="13" font-weight="800" fill="${C.ink}" text-anchor="middle">${n}</text>`;
+      y -= segGap;
+    });
+    s += `<text x="${x + colW / 2}" y="${H - 3}" font-size="11" fill="${C.muted}" text-anchor="middle">${monthLabel(k)}</text>`;
   });
-  s += `<polyline fill="none" stroke="${C.muted}" stroke-opacity=".7" stroke-width="1.6" stroke-dasharray="1.5 4" stroke-linecap="round" points="${prev.map((w, i) => `${X(i)},${Y(w[0])}`).join(' ')}"/>`;
-  for (let i = 1; i < 13; i++) s += `<line x1="${X(i - 1)}" y1="${Y(cur[i - 1][0])}" x2="${X(i)}" y2="${Y(cur[i][0])}" stroke="${sevColor(cur[i][1])}" stroke-width="3" stroke-linecap="round"/>`;
-  cur.forEach((w, i) => {
-    const r = i === 12 ? 5 : 3.4;
-    s += `<circle cx="${X(i)}" cy="${Y(w[0])}" r="${r}" fill="${w[0] ? sevColor(w[1]) : C.bg}" stroke="${w[0] ? C.bg : C.zero}"><title>Week ending ${fmtShort(weekEnd(at, i))}: ${w[0]} headache${w[0] === 1 ? '' : 's'}${w[0] ? `, worst pain ${w[1]}` : ''}</title></circle>`;
-  });
-  const yA = H - 5;
-  s += `<text x="${X(0)}" y="${yA}" font-size="10" fill="${C.muted}">${fmtShort(weekEnd(at, 0))}</text>`;
-  s += `<text x="${X(6)}" y="${yA}" font-size="10" fill="${C.muted}" text-anchor="middle">${fmtShort(weekEnd(at, 6))}</text>`;
-  s += `<text x="${X(12)}" y="${yA}" font-size="10" fill="${C.muted}" text-anchor="end">this week</text>`;
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;margin:6px 0 8px">${s}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;margin:8px 0">${s}</svg>`;
 }
 
 function fullHtml(data, banner) {
@@ -282,25 +259,16 @@ function fullHtml(data, banner) {
             <td>${fmtDay(st.due)}<br>${statusCell}</td></tr>
       </table>
     </div>`;
-  const first = pickPerson(data);
-  const ordered = [first, ...data.profiles.filter((p) => p !== first)];
-  const people = ordered.map((p) => {
-    const v = personView(p);
-    if (!v.weeks) return `<div class="card"><div class="who"><b style="color:${esc(v.color)}">●</b> ${esc(v.name)}</div><p class="muted">Update the Migraine app and tap Update widget to see this chart.</p></div>`;
-    return `<div class="card">
-      <div class="who"><b style="color:${esc(v.color)}">●</b> ${esc(v.name)}</div>
-      <div class="stats">
-        <div><b>${v.since == null ? '—' : v.since}</b><span>days since last</span></div>
-        <div><b>${v.cur} vs ${v.prev}</b><span>last 90 vs prior</span></div>
-        <div><b style="color:${changeColor(v)}">${changeText(v)}</b><span>change</span></div>
-        <div><b>${v.acute30 ?? 0}</b><span>acute-med days, 30d</span></div>
-      </div>
-      <div class="label">Headaches per week</div>
-      ${svgLine(v, data.at)}
-      <div class="legend"><span><i class="ln"></i>last 13 weeks</span><span><i class="dt"></i>prior 13 weeks</span><span><i style="background:${sevColor(2)}"></i>Mild</span><span><i style="background:${sevColor(5)}"></i>Moderate</span><span><i style="background:${sevColor(9)}"></i>Severe</span></div>
-    </div>`;
+  const p = pickPerson(data), since = sinceOf(p);
+  const hero = `<div class="card"><div class="big">${since == null ? '—' : since}<span> day${since === 1 ? '' : 's'}</span></div><div class="muted">since ${esc(p.name)}'s last headache</div></div>`;
+  const chart = hasMonths(data)
+    ? `<div class="card"><div class="label">Headaches per month</div>${svgBars(data)}<div class="legend">${data.profiles.slice(0, 4).map((x) => `<span><i style="background:${esc(x.color)}"></i>${esc(x.name)}</span>`).join('')}</div></div>`
+    : `<div class="card"><p class="muted">Close and reopen the Migraine app, then tap Update widget to see the monthly chart.</p></div>`;
+  const others = data.profiles.filter((x) => x !== p).map((x) => {
+    const s = sinceOf(x);
+    return `<div class="row"><span><b style="color:${esc(x.color)}">●</b> ${esc(x.name)}</span><span>${s == null ? '—' : `${s} day${s === 1 ? '' : 's'}`} <span class="muted">since last</span></span></div>`;
   }).join('');
-  return page(`<h1>⚡ Migraine</h1>${banner ? `<div class="done">✓ ${esc(banner)}</div>` : ''}${schedule}${people}`);
+  return page(`<h1>⚡ Migraine</h1>${banner ? `<div class="done">✓ ${esc(banner)}</div>` : ''}${schedule}${hero}${chart}${others ? `<div class="card">${others}</div>` : ''}`);
 }
 
 function page(body) {
@@ -308,14 +276,13 @@ function page(body) {
   body{margin:0;padding:calc(16px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));background:${C.bg};color:${C.text};font:16px/1.4 -apple-system,system-ui,sans-serif}
   h1{font-size:28px;margin:8px 0 14px}.muted{color:${C.muted}}
   .card{background:${C.card};border:1px solid #272c36;border-radius:14px;padding:14px;margin-bottom:12px}
-  .label{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:${C.muted};font-weight:700;margin:10px 0 2px}
+  .label{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:${C.muted};font-weight:700;margin:2px 0 2px}
   table{width:100%;border-collapse:collapse;font-size:14px}th{text-align:left;color:${C.muted};font-weight:600;font-size:12px;padding-bottom:6px}td{vertical-align:top;padding-right:8px}
   .done{background:#16282a;border:1px solid #5fb8b066;color:#bfe9e4;border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:14px}
   .late{color:${C.orange};font-weight:700}.ok{color:${C.good};font-weight:600}.why{color:${C.orange};font-size:12px;margin-top:4px}
-  .who{font-weight:700;font-size:17px}
-  .stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 4px}.stats div{background:#1d212a;border-radius:10px;padding:8px 10px}.stats b{font-size:20px;display:block}.stats span{font-size:12px;color:${C.muted}}
-  .legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:${C.muted}}.legend span{display:inline-flex;align-items:center;gap:5px}.legend i{width:11px;height:11px;border-radius:50%;display:inline-block}
-  .legend i.ln{width:16px;height:3px;border-radius:2px;background:${C.text}}.legend i.dt{width:16px;height:0;border-radius:0;border-top:2px dotted ${C.muted}}
+  .big{font-size:48px;font-weight:800;letter-spacing:-1px}.big span{font-size:20px;color:${C.muted};font-weight:600;letter-spacing:0}
+  .row{display:flex;justify-content:space-between;padding:4px 0}
+  .legend{display:flex;justify-content:center;flex-wrap:wrap;gap:14px;font-size:13px;color:${C.muted}}.legend span{display:inline-flex;align-items:center;gap:6px}.legend i{width:11px;height:11px;border-radius:3px;display:inline-block}
   </style></head><body>${body}</body></html>`;
 }
 
