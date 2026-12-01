@@ -304,9 +304,21 @@ export function widgetPayload(data) {
       }
       const month = es.filter((e) => isPain(e) && ts(e) >= monthStart);
       const l = lastPain(es);
+      // 26 rolling weeks ending today, oldest first: [headaches, worst pain]
+      const weeks = [];
+      for (let w = 25; w >= 0; w--) {
+        const end = new Date(today.getFullYear(), today.getMonth(), today.getDate() - w * 7 + 1).getTime();
+        const start = end - 7 * DAY;
+        const inW = es.filter((e) => isPain(e) && ts(e) >= start && ts(e) < end);
+        weeks.push([inW.length, inW.length ? Math.max(...inW.map((e) => e.severity)) : 0]);
+      }
+      const since30 = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29).getTime();
+      const acute30 = new Set(es.filter((e) => ts(e) >= since30 && e.meds.some((m) => medType(data.meds, m.name) === 'acute')).map((e) => dayKey(new Date(e.time)))).size;
+      const sum = (a) => a.reduce((s, w) => s + w[0], 0);
       return {
         name: p.name, color: p.color, lastEnd: l ? new Date(l.time).toISOString() : null, ongoing: false,
         monthDays: new Set(month.map((e) => dayKey(new Date(e.time)))).size, monthCount: month.length, heat, cnt,
+        weeks, cur90: sum(weeks.slice(13)), prev90: sum(weeks.slice(0, 13)), acute30,
       };
     }),
   };

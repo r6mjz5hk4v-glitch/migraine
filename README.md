@@ -18,7 +18,7 @@ Open the app link in Safari → Share → **Add to Home Screen**. (Safari can cl
 ## Scriptable widget
 1. In Scriptable, create a script named exactly **Migraine Widget** and paste in `scriptable/Migraine Widget.js`.
 2. In the app: Settings → **Update widget now**.
-3. Add a Scriptable widget (any size) → Edit Widget → Script: *Migraine Widget*, When Interacting: *Run Script*. Every size shows a 30-day bubble chart per person (size = headaches that day, color = worst pain), this month's headache days, and when it last synced.
+3. Add a Scriptable widget (any size) → Edit Widget → Script: *Migraine Widget*, When Interacting: *Run Script*. Parameter: a person's name (default Dad). It shows headaches per week for the last 13 weeks (colored by that week's worst pain) over the prior 13 weeks (dotted), days since the last headache, last 90 days vs prior 90, acute-med days in the last 30, and when it last synced.
 
 ## Repo layout
 - Root: the built app GitHub Pages serves (from the `gh-pages` branch, so push updates to both `main` and `gh-pages`) (`index.html`, `sw.js`, manifest, icons)
