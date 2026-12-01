@@ -5,7 +5,7 @@ import {
   toLocalInput, fromLocalInput, dayKey, monthKey, startOfDay, DAY, monthKeys, monthLabel,
   fmtDate, fmtTime, fmtLong, sevLabel, sevColor, dayMap,
   rangeBounds, monthsIn, crossFilter, computeStats, daysSince,
-  buildBackup, mergeImport, shareOrDownload, widgetUrl,
+  buildBackup, mergeImport, shareOrDownload, widgetUrl, widgetPayload, WIDGET_CLIP_MARK,
 } from './lib.js';
 import { buildReport } from './pdf.js';
 
@@ -809,9 +809,12 @@ export default function App() {
   const rate = (e, medName, v) => upsert(medName
     ? { ...e, meds: e.meds.map((m) => (m.name === medName ? { ...m, relief: v } : m)), updatedAt: new Date().toISOString() }
     : { ...e, reliefSkipped: true, updatedAt: new Date().toISOString() });
-  const sendWidget = () => {
+  const sendWidget = async () => {
+    const payload = widgetPayload(data);
+    // Backup copy on the clipboard, in case the link arrives without its data.
+    try { await navigator.clipboard.writeText(WIDGET_CLIP_MARK + JSON.stringify(payload)); } catch (e) { /* link alone */ }
     setData((d) => ({ ...d, settings: { ...d.settings, lastWidgetSyncAt: new Date().toISOString() } }));
-    window.location.href = widgetUrl(data);
+    window.location.href = widgetUrl(payload);
   };
 
   const tabs = [

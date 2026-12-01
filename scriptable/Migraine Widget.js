@@ -163,7 +163,10 @@ async function buildWidget(data) {
   w.setPadding(12, 12, 12, 12);
   // Re-render hourly so "days since" rolls over at midnight.
   w.refreshAfterDate = new Date(Date.now() + 3600 * 1000);
-  if (!data || !data.profiles || !data.profiles.length) { emptyWidget(w); return w; }
+  if (!data || !data.profiles || !data.profiles.length) {
+    w.refreshAfterDate = new Date(Date.now() + 5 * 60 * 1000); // check again soon while empty
+    emptyWidget(w); return w;
+  }
   const st = syncStatus(data);
   const fam = config.widgetFamily || 'medium';
   if (fam === 'small') smallWidget(w, data, st);
@@ -174,9 +177,9 @@ async function buildWidget(data) {
 // ---------- full screen ----------
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
-function fullHtml(data) {
+function fullHtml(data, banner) {
   if (!data || !data.profiles || !data.profiles.length) {
-    return page(`<h1>⚡ Migraine</h1><p class="muted">No data yet. Open the Migraine app, go to Settings, and tap <b>Update widget now</b>.</p>`);
+    return page(`<h1>⚡ Migraine</h1><p class="muted">No data yet. Open the Migraine app, go to Settings, and tap <b>Update widget now</b>. If Scriptable opens without updating, run this script once by hand and it will pick up the copy the app left on the clipboard.</p>`);
   }
   const st = syncStatus(data);
   const statusCell = st.overdue
@@ -205,7 +208,7 @@ function fullHtml(data) {
     </div>`;
   }).join('');
   const legend = `<div class="legend"><span><i style="background:${C.empty}"></i>None</span><span><i style="background:${sevColor(2)}"></i>Mild</span><span><i style="background:${sevColor(5)}"></i>Moderate</span><span><i style="background:${sevColor(9)}"></i>Severe</span><span><i class="unk"></i>Since last sync</span></div>`;
-  return page(`<h1>⚡ Migraine</h1>${schedule}${people}${legend}`);
+  return page(`<h1>⚡ Migraine</h1>${banner ? `<div class="done">✓ ${esc(banner)}</div>` : ''}${schedule}${people}${legend}`);
 }
 
 function page(body) {
@@ -215,6 +218,7 @@ function page(body) {
   .card{background:${C.card};border:1px solid #272c36;border-radius:14px;padding:14px;margin-bottom:12px}
   .label{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:${C.muted};font-weight:700;margin:4px 0 8px}
   table{width:100%;border-collapse:collapse;font-size:14px}th{text-align:left;color:${C.muted};font-weight:600;font-size:12px;padding-bottom:6px}td{vertical-align:top;padding-right:8px}
+  .done{background:#16282a;border:1px solid #5fb8b066;color:#bfe9e4;border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:14px}
   .late{color:${C.orange};font-weight:700}.ok{color:#5fd3a6;font-weight:600}.why{color:${C.orange};font-size:12px;margin-top:4px}
   .who{font-weight:700;font-size:17px}.big{font-size:44px;font-weight:800;letter-spacing:-1px}.big span{font-size:20px;color:${C.muted};font-weight:600;letter-spacing:0}.big.live{font-size:26px;color:${C.live}}
   .stats{display:flex;gap:10px;margin:10px 0}.stats div{flex:1;background:#1d212a;border-radius:10px;padding:8px 10px}.stats b{font-size:22px;display:block}.stats span{font-size:12px;color:${C.muted}}
@@ -225,37 +229,55 @@ function page(body) {
 }
 
 // ---------- main ----------
+const CLIP_MARK = 'MIGRAINE-WIDGET:';
+const valid = (p) => p && p.v === 1 && Array.isArray(p.profiles);
+function parsePayload(raw) {
+  if (!raw) return null;
+  let s = String(raw).trim();
+  if (s.startsWith(CLIP_MARK)) s = s.slice(CLIP_MARK.length);
+  for (const t of [s, (() => { try { return decodeURIComponent(s); } catch (e) { return null; } })()]) {
+    try { const p = JSON.parse(t); if (valid(p)) return p; } catch (e) { /* try next */ }
+  }
+  return null;
+}
+function fromClipboard() {
+  try { const c = Pasteboard.paste(); return c && c.startsWith(CLIP_MARK) ? parsePayload(c) : null; } catch (e) { return null; }
+}
+async function showFull(data, banner) {
+  const wv = new WebView();
+  await wv.loadHTML(fullHtml(data, banner));
+  await wv.present(true);
+}
+
 async function main() {
   const qp = args.queryParameters || {};
-  if (qp.data) {
-    let payload = null;
-    for (const raw of [qp.data, (() => { try { return decodeURIComponent(qp.data); } catch (e) { return null; } })()]) {
-      try { payload = JSON.parse(raw); break; } catch (e) { /* try next */ }
-    }
-    const a = new Alert();
-    if (payload && payload.v === 1 && Array.isArray(payload.profiles)) {
+  // Sent from the Migraine app: the link carries the data; the clipboard holds a backup copy.
+  if (qp.data || qp.sync) {
+    const payload = parsePayload(qp.data) || fromClipboard();
+    if (payload) {
       fm.writeString(path, JSON.stringify(payload));
-      const n = payload.profiles.length;
-      a.title = 'Widget updated';
-      a.message = `Synced ${n} ${n === 1 ? 'person' : 'people'}. Swipe back to the Migraine app. The widget can take a few minutes to refresh.`;
+      await showFull(payload, 'Widget updated. Swipe back to the Migraine app. The widget itself can take a few minutes to catch up.');
     } else {
-      a.title = "Couldn't read that";
-      a.message = 'The summary from the Migraine app looked garbled. Try Update widget again.';
+      const a = new Alert();
+      a.title = "Couldn't read the update";
+      a.message = 'Nothing usable arrived from the Migraine app. Try Update widget again.';
+      a.addAction('OK');
+      await a.present();
     }
-    a.addAction('OK');
-    await a.present();
     return;
   }
 
-  const data = loadData();
+  let data = loadData();
   if (config.runsInWidget) {
     Script.setWidget(await buildWidget(data));
     return;
   }
-  // Tapped the widget, or ran it from the Scriptable app.
-  const wv = new WebView();
-  await wv.loadHTML(fullHtml(data));
-  await wv.present(true);
+  // Run by hand with nothing saved yet: try the clipboard copy from the app.
+  if (!data) {
+    const p = fromClipboard();
+    if (p) { fm.writeString(path, JSON.stringify(p)); data = p; }
+  }
+  await showFull(data);
 }
 
 await main();

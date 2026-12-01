@@ -310,5 +310,7 @@ export function widgetPayload(data) {
     }),
   };
 }
-export const widgetUrl = (data) =>
-  `scriptable:///run?scriptName=${encodeURIComponent(WIDGET_SCRIPT)}&data=${encodeURIComponent(JSON.stringify(widgetPayload(data)))}`;
+export const WIDGET_CLIP_MARK = 'MIGRAINE-WIDGET:';
+// Path form (scriptable:///run/Name?...) is the one that hands query parameters to the script.
+export const widgetUrl = (payload) =>
+  `scriptable:///run/${encodeURIComponent(WIDGET_SCRIPT)}?sync=1&data=${encodeURIComponent(JSON.stringify(payload))}`;

@@ -1,5 +1,5 @@
 // Offline support. Network-first for the page so updates arrive; cache as fallback.
-const CACHE = 'migraine-mx2sxws0';
+const CACHE = 'migraine-mx40xm3j';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
