@@ -134,16 +134,28 @@ function messageWidget(w, title, msg, color) {
 
 function smallWidget(w, data, st) {
   const p = pickPerson(data);
-  const head = w.addStack(); head.bottomAlignContent();
-  sinceBig(head, p, 24);
+  const since = sinceOf(p);
+  // "0  days since / Dad's last" read as one unit
+  const head = w.addStack(); head.centerAlignContent();
+  txt(head, since == null ? '—' : since, 30, C.text, true);
+  head.addSpacer(5);
+  const lbl = head.addStack(); lbl.layoutVertically();
+  txt(lbl, since === 1 ? 'day since' : 'days since', 10, C.muted, true);
+  txt(lbl, `${p.name}'s last`, 10, p.color, true);
   head.addSpacer();
-  const who = head.addStack(); who.layoutVertically();
-  txt(who, p.name, 9.5, p.color, true);
-  txt(who, 'since last', 9, C.muted);
   w.addSpacer(6);
-  addChart(w, barChart(data, { width: 134, height: 78, gap: 4, radius: 3, font: 8.5, labelFont: 8, minSeg: 11 }));
+  // Small widgets are 148–170 pt tall depending on the iPhone; size the chart to fill it.
+  const sh = Device.screenSize().height;
+  const chartH = sh >= 900 ? 96 : sh >= 840 ? 84 : 74;
+  addChart(w, barChart(data, { width: 134, height: chartH, gap: 4, radius: 3, font: 8.5, labelFont: 8, minSeg: 11 }));
   w.addSpacer();
-  syncLine(w, st, 8.5);
+  const foot = w.addStack(); foot.centerAlignContent();
+  data.profiles.slice(0, 3).forEach((x, i) => {
+    txt(foot, '●', 8, x.color); foot.addSpacer(2); txt(foot, x.name, 8.5, C.muted);
+    foot.addSpacer(i < Math.min(3, data.profiles.length) - 1 ? 6 : 0);
+  });
+  foot.addSpacer();
+  txt(foot, st.overdue ? `Sync ${fmtAgo(st.ageDays)}` : `Synced ${fmtAgo(st.ageDays)}`, 8, st.overdue ? C.orange : C.faint, st.overdue);
 }
 
 function mediumWidget(w, data, st) {
